@@ -1,0 +1,110 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}[hidden]{display:none!important}</style></head><body>
+<title>Clinic Appointment Booking</title>
+<style>
+/* Layout: header with role switch, then booking sheet; staff view is a day agenda */
+:root{--bg:#f4f8f7;--card:#fff;--fg:#17282b;--mute:#586d70;--line:#d5e4e1;--accent:#0f766e;--on:#fff;--soft:#e2f1ee;--warn:#b4442a;--warnbg:#fbebe5;--head:Cambria,Georgia,serif;--body:system-ui,-apple-system,"Segoe UI",sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1718;--card:#162325;--fg:#e6f1ef;--mute:#9bb2b3;--line:#29403f;--accent:#4fc3b2;--on:#06201d;--soft:#173532;--warn:#f0957c;--warnbg:#3a211b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1718;--card:#162325;--fg:#e6f1ef;--mute:#9bb2b3;--line:#29403f;--accent:#4fc3b2;--on:#06201d;--soft:#173532;--warn:#f0957c;--warnbg:#3a211b;color-scheme:dark}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);font:15px/1.5 var(--body);padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 40px}
+main{max-width:720px;margin:0 auto;display:grid;gap:16px}
+h1{font:700 26px/1.2 var(--head);margin:0}h2{font:700 19px var(--head);margin:0 0 10px}p{margin:0}
+.mute{color:var(--mute);font-size:13px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.between{justify-content:space-between}
+button,input,select{font:inherit;color:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:9px 14px}
+button{cursor:pointer}button:disabled{cursor:default;opacity:.45;text-decoration:line-through}
+button.primary,button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+button.danger{color:var(--warn)}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+label{display:grid;gap:4px;flex:1 1 200px;font-size:13px;color:var(--mute)}label input,label select{color:var(--fg);font-size:15px;width:100%}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;font-variant-numeric:tabular-nums}
+.note{background:var(--soft);border-radius:10px;padding:12px 14px}.err{background:var(--warnbg);color:var(--warn)}
+.item{border-top:1px solid var(--line);padding:10px 0;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center}
+.item>div{min-width:0;overflow-wrap:anywhere}.tag{font-size:12px;border-radius:99px;padding:2px 10px;background:var(--soft)}
+</style>
+<main>
+<header class="row between"><div><h1>University Clinic</h1><p class="mute">Appointment booking · COMP444 student prototype</p></div>
+<div class="row" role="group" aria-label="View"><button id="vStudent" aria-pressed="true">Student</button><button id="vStaff" aria-pressed="false">Medical staff</button></div></header>
+<p class="mute" id="mode">Connecting…</p>
+<div id="msg" role="status" class="note" hidden></div>
+<div id="app" style="display:grid;gap:16px"></div>
+<p class="mute">Demo only. It is not connected to any real clinic or university system. Use made-up details.</p>
+</main>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const DOCTORS={gp:"General clinic",dent:"Dental clinic"};
+const TIMES=["08:00","08:30","09:00","09:30","10:00","10:30","11:00","11:30","13:00","13:30","14:00","14:30"];
+const pad=n=>String(n).padStart(2,"0");
+const key=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const when=(d,t)=>new Date(d+"T"+t+":00");
+const nice=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"});
+const days=[];for(let d=new Date();days.length<5;d.setDate(d.getDate()+1)){if(d.getDay()<=4&&when(key(d),TIMES[TIMES.length-1])>new Date())days.push(key(d));}
+let view="student",student=null,date=days[0],clinic="gp",pick=null,confirmId=null,bookings={},busy=false,ready=false;
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+student=store.get("clinic-student");
+function el(tag,props,...kids){const n=document.createElement(tag);Object.assign(n,props||{});n.append(...kids.filter(k=>k!=null));return n}
+const btn=(text,onclick,cls,extra)=>el("button",Object.assign({type:"button",textContent:text,onclick,className:cls||""},extra||{}));
+function say(text,bad){const m=$("msg");m.textContent=text||"";m.hidden=!text;m.className="note"+(bad?" err":"")}
+const idOf=(d,c,t)=>d+"_"+c+"_"+t.replace(":","");
+const list=()=>Object.entries(bookings).map(([id,b])=>({id,...b})).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+
+async function book(){
+ if(busy||!pick)return;const t=pick,id=idOf(date,clinic,t);
+ if(when(date,t)<=new Date()){pick=null;say("That time has passed. Choose another.",true);return render()}
+ if(list().some(b=>b.studentId===student.id&&b.date===date)){say("You already have an appointment on this day. Cancel it first to choose another.",true);return}
+ const data={date,time:t,clinic,name:student.name,studentId:student.id,status:"Booked"};
+ busy=true;render();
+ try{
+  bookings=store.get("clinic-bookings")||bookings;if(bookings[id])throw{taken:true};bookings[id]=data;store.set("clinic-bookings",bookings)
+  say("Appointment confirmed: "+nice(data.date)+" at "+t+", "+DOCTORS[data.clinic]+".");pick=null;
+ }catch(e){say(e&&e.taken?"That time was just booked. Choose another.":"The booking was not saved. Check your access and try again.",true)}
+ busy=false;render()
+}
+async function change(id,patch){
+ try{
+  if(patch)Object.assign(bookings[id],patch);else delete bookings[id];store.set("clinic-bookings",bookings);
+  say(patch?"Status updated.":"Appointment cancelled.")
+ }catch(e){say("The change was not saved. Try again.",true)}
+ confirmId=null;render()
+}
+function cancelControls(id){return confirmId===id?el("div",{className:"row"},btn("Yes, cancel it",()=>change(id,null),"danger"),btn("Keep it",()=>{confirmId=null;render()})):btn("Cancel appointment",()=>{confirmId=id;render()},"danger")}
+function dayButtons(){return el("div",{className:"row"},...days.map(d=>btn(nice(d),()=>{date=d;pick=null;say();render()},"",{ariaPressed:String(d===date)})))}
+
+function signIn(){
+ const name=el("input",{id:"name",required:true,maxLength:60,placeholder:"e.g. Sample Student"});
+ const sid=el("input",{id:"sid",required:true,inputMode:"numeric",pattern:"[0-9]{9}",maxLength:9,placeholder:"9 digits"});
+ const f=el("form",{className:"card"},el("h2",{textContent:"Student sign in"}),el("div",{className:"row"},el("label",null,"Name",name),el("label",null,"Student ID",sid)),el("p",{style:"margin-top:12px"},el("button",{className:"primary",textContent:"Continue"})));
+ f.onsubmit=e=>{e.preventDefault();if(!name.value.trim())return;student={name:name.value.trim(),id:sid.value};store.set("clinic-student",student);say();render()};
+ return [f]
+}
+function studentView(){
+ if(!student)return signIn();
+ const out=[el("div",{className:"row between"},el("p",{textContent:"Signed in as "+student.name+" ("+student.id+")"}),btn("Sign out",()=>{student=null;pick=null;store.set("clinic-student",null);say();render()}))];
+ const mine=list().filter(b=>b.studentId===student.id&&when(b.date,b.time)>new Date(Date.now()-18e5));
+ const soon=mine.find(b=>b.status==="Booked"&&when(b.date,b.time)-Date.now()<48*36e5);
+ if(soon)out.push(el("div",{className:"note"},el("strong",{textContent:"Reminder: "}),"you have an appointment on "+nice(soon.date)+" at "+soon.time+" ("+DOCTORS[soon.clinic]+")."));
+ out.push(el("section",{className:"card"},el("h2",{textContent:"My appointments"}),...(mine.length?mine.map(b=>el("div",{className:"item"},el("div",null,el("strong",{textContent:nice(b.date)+" · "+b.time}),el("p",{className:"mute",textContent:DOCTORS[b.clinic]+" · "+b.status})),b.status==="Booked"?cancelControls(b.id):null)):[el("p",{className:"mute",textContent:"No upcoming appointments. Book one below."})])));
+ const sel=el("select",{id:"clinic",onchange:e=>{clinic=e.target.value;pick=null;render()}},...Object.entries(DOCTORS).map(([v,t])=>el("option",{value:v,textContent:t,selected:v===clinic})));
+ const slots=el("div",{className:"slots"},...TIMES.map(t=>{const off=!ready||!!bookings[idOf(date,clinic,t)]||when(date,t)<=new Date();return btn(t,()=>{pick=t;say();render()},"",{disabled:off,ariaPressed:String(t===pick&&!off)})}));
+ out.push(el("section",{className:"card",style:"display:grid;gap:14px"},el("h2",{textContent:"Book an appointment"}),el("label",null,"Clinic",sel),dayButtons(),slots,el("p",{className:"mute",textContent:"Crossed-out times are booked or have passed."}),btn(busy?"Booking…":pick?"Confirm "+nice(date)+" at "+pick:"Choose a time",book,"primary",{disabled:!pick||busy})));
+ return out
+}
+function staffView(){
+ const rows=list().filter(b=>b.date===date);
+ return [el("section",{className:"card",style:"display:grid;gap:12px"},el("h2",{textContent:"Daily schedule"}),dayButtons(),
+  el("p",{className:"mute",textContent:rows.length+" appointment(s) · "+rows.filter(b=>b.status==="Attended").length+" attended · "+rows.filter(b=>b.status==="No-show").length+" no-show"}),
+  el("div",null,...(rows.length?rows.map(b=>el("div",{className:"item"},el("div",null,el("strong",{textContent:b.time+" · "+b.name}),el("p",{className:"mute",textContent:b.studentId+" · "+DOCTORS[b.clinic]}),el("span",{className:"tag",textContent:b.status})),
+   el("div",{className:"row"},...(b.status==="Booked"?[btn("Attended",()=>change(b.id,{status:"Attended"})),btn("No-show",()=>change(b.id,{status:"No-show"})),cancelControls(b.id)]:[btn("Undo",()=>change(b.id,{status:"Booked"}))])))):[el("p",{className:"mute",textContent:ready?"No appointments on this day yet. Bookings made in the Student view appear here.":"Loading schedule…"})])))]
+}
+function render(){
+ if(view==="student"&&!student&&document.getElementById("name"))return;
+ $("app").replaceChildren(...(view==="student"?studentView():staffView()))
+}
+function go(v){view=v;confirmId=null;say();$("vStudent").ariaPressed=String(v==="student");$("vStaff").ariaPressed=String(v==="staff");$("app").replaceChildren();render()}
+$("vStudent").onclick=()=>go("student");$("vStaff").onclick=()=>go("staff");
+function local(){bookings=store.get("clinic-bookings")||{};ready=true;$("mode").textContent="Bookings are saved on this device only.";render()}
+render();
+local();
+setInterval(()=>{if(ready&&!confirmId&&document.activeElement===document.body)render()},60000);
+})();
+</script>
+</body></html>
